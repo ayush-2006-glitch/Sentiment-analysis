@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CinemaSentix - AI Sentiment Analysis</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display.swap" rel="stylesheet">
+    
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/jasondavies/d3-cloud@v1.2.7/build/d3.layout.cloud.js"></script>
+
+    <style>
+        /* --- Base & Background --- */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117;
+            overflow-x: hidden;
+        }
+        #background-gradient {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: -1;
+            --gradient-color-1: #1e40af; --gradient-color-2: #be185d;
+            --gradient-color-3: #0f766e; --gradient-color-4: #c2410c;
+            background: linear-gradient(45deg, var(--gradient-color-1), var(--gradient-color-2), var(--gradient-color-3), var(--gradient-color-4));
+            background-size: 400% 400%;
+            animation: gradient-animation 15s ease infinite;
+            filter: blur(100px);
+        }
+
+        /* --- Animations --- */
+        @keyframes gradient-animation { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes slideInUp { from { transform: translateY(30px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+        .fade-in { animation: fadeIn 0.8s ease-out forwards; }
+        .slide-in-up { animation: slideInUp 0.7s ease-out forwards; }
+
+        /* --- Interactive Spotlight Card --- */
+        .card {
+             background: rgba(15, 23, 42, 0.7);
+             backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+             border-radius: 1.5rem;
+             border: 1px solid rgba(255, 255, 255, 0.1);
+             transition: all 0.3s ease;
+             position: relative;
+             overflow: hidden;
+        }
+        .card::before { /* This is the spotlight effect */
+            content: "";
+            position: absolute;
+            left: var(--x, 50%); top: var(--y, 50%);
+            width: 300px; height: 300px;
+            background: radial-gradient(circle closest-side, rgba(34, 211, 238, 0.15), transparent);
+            transform: translate(-50%, -50%);
+            opacity: 0;
+            transition: opacity 0.4s ease;
+        }
+        .card:hover::before { opacity: 1; }
+        .card-content { position: relative; z-index: 1; }
+
+        /* --- Scrollbar & Misc --- */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #38bdf8; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb:hover { background: #7dd3fc; }
+        .custom-file-button input[type="file"] { display: none; }
+        .sample-chip { border: 1px solid rgba(148,163,184,.28); background: rgba(30,41,59,.62); transition: .2s; }
+        .sample-chip:hover { border-color: #67e8f9; color: #a5f3fc; transform: translateY(-2px); }
+        .dropzone.dragging { border-color: #67e8f9; background: rgba(8,145,178,.16); }
+        .table-row { transition: background .18s ease; }
+        @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+        /* Extra controls for filtering and browsing the expanded results */
+        .sentiment-filter-card { cursor: pointer; text-align: left; width: 100%; }
+        .sentiment-filter-card:focus-visible, .mix-segment:focus-visible { outline: 3px solid rgba(103,232,249,.45); outline-offset: 2px; }
+        .mix-segment { padding: 0; border: 0; cursor: pointer; }
+        .mix-segment:hover { filter: brightness(1.12); }
+        .word-cloud-term { cursor: pointer; transition: opacity .15s ease; }
+        .word-cloud-term:hover { opacity: .72; }
+        #pageControls button:disabled { opacity: .4; cursor: not-allowed; }
+    </style>
+</head>
+<body class="text-gray-200 min-h-screen">
+    <div id="background-gradient"></div>
+    <div class="relative container mx-auto p-4 md:p-8">
+        <header class="text-center mb-10 md:mb-12 fade-in">
+             <h1 class="text-4xl md:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-cyan-300 via-pink-400 to-amber-300 mb-3">
+                CinemaSentix
+            </h1>
+            <p class="text-lg md:text-xl text-gray-300 font-semibold">AI-Powered Movie Review Analysis</p>
+            <p class="max-w-2xl mx-auto mt-3 text-sm md:text-base leading-relaxed text-gray-400">Understand how viewers feel about a movie. Analyze one review for an instant sentiment read, or upload a CSV to uncover patterns across your audience.</p>
+        </header>
+
+        <main id="mainContent">
+            <section id="manualInputSection" class="w-full max-w-2xl mx-auto text-center mb-8 slide-in-up">
+                <div class="card p-8"><div class="card-content">
+                    <div class="text-left mb-5"><p class="text-xs font-semibold uppercase tracking-[.18em] text-cyan-300 mb-2">01 · Quick check</p><h2 class="text-2xl font-bold text-white">Analyze a single review</h2><p class="text-gray-400 mt-2">Get a sentiment label and see how confident the model is.</p></div>
+                    <textarea id="commentInput" maxlength="5000" class="w-full bg-slate-800/80 border-2 border-slate-700 rounded-lg p-4 text-gray-200 focus:ring-2 focus:ring-cyan-400 focus:border-cyan-400 transition-all duration-300 placeholder-gray-500" rows="4" placeholder="What did you think of the movie? Paste a review here…"></textarea>
+                    <div class="flex flex-wrap justify-between gap-2 mt-2 text-xs text-gray-500"><span>Tip: include the full review for a more useful signal.</span><span><b id="charCount" class="text-gray-300">0</b> / 5,000 characters</span></div>
+                    <div class="flex flex-wrap items-center gap-2 mt-4 text-xs text-gray-400"><span class="mr-1">Try a sample:</span><button class="sample-chip rounded-full px-3 py-1.5" data-sample="A beautifully acted story with a satisfying ending. I loved every minute.">Positive</button><button class="sample-chip rounded-full px-3 py-1.5" data-sample="The story had a few good moments, but overall it felt pretty average.">Mixed</button><button class="sample-chip rounded-full px-3 py-1.5" data-sample="A confusing plot, flat characters, and a painfully slow runtime.">Negative</button></div>
+                    <button id="predictButton" class="mt-6 text-white font-bold py-3 px-8 rounded-lg cursor-pointer transition-all duration-300 transform hover:scale-105 shadow-lg bg-gradient-to-r from-pink-500 to-fuchsia-500 hover:from-pink-600 hover:to-fuchsia-600 w-64 h-14 relative flex items-center justify-center mx-auto">
+                        <span id="predictButtonText">Analyze Comment</span>
+                        <div id="predictButtonLoader" class="hidden absolute inset-0 items-center justify-center"><svg class="animate-spin h-6 w-6 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg></div>
+                    </button>
+                    <div id="predictionResult" class="mt-6 text-left min-h-[5rem] p-4 rounded-lg bg-slate-800/80 border-2 border-transparent transition-all duration-500 flex items-center justify-center">
+                        <p class="text-gray-500">Your result will appear here with a confidence score.</p>
+                    </div>
+                </div></div>
+            </section>
+
+            <section id="uploadSection" class="w-full max-w-2xl mx-auto text-center slide-in-up" style="animation-delay: 200ms;">
+                <div class="card p-8"><div class="card-content">
+                    <div class="text-left mb-5"><p class="text-xs font-semibold uppercase tracking-[.18em] text-teal-300 mb-2">02 · Batch insights</p><h2 class="text-2xl font-bold text-white">Explore a review dataset</h2><p class="text-gray-400 mt-2">Your CSV needs a column named <code class="text-cyan-200">review</code>. We’ll summarize its sentiment and surface recurring words.</p></div>
+                    <label id="dropzone" for="csvFileInput" class="dropzone block border-2 border-dashed border-slate-600 rounded-2xl p-7 cursor-pointer transition-all duration-300 hover:border-cyan-400 hover:bg-cyan-400/5">
+                    <span class="inline-block text-white font-bold py-3 px-8 rounded-lg transition-all duration-300 shadow-lg bg-gradient-to-r from-cyan-500 to-teal-500 hover:from-cyan-600 hover:to-teal-600">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 inline-block mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
+                        Choose a CSV file
+                    </span><p id="fileName" class="text-sm text-gray-400 mt-3">or drag and drop it here · .csv files</p></label>
+                    <input type="file" id="csvFileInput" accept=".csv,text/csv" class="custom-file-button">
+                    <div class="mt-4 rounded-xl border border-slate-700 bg-slate-900/60 p-4 text-left"><p class="text-sm font-semibold text-gray-200">Before you upload</p><ul class="mt-2 space-y-1 text-xs text-gray-400"><li>• Keep one movie review per row.</li><li>• The column header must be exactly <code class="text-cyan-200">review</code>.</li><li>• Each review is analyzed up to the first 512 characters.</li></ul></div>
+                    <div id="csvPreview" class="hidden mt-4 rounded-xl border border-slate-700 bg-slate-900/70 p-4 text-left">
+                        <div class="flex items-start justify-between gap-4"><div><p id="previewStatus" class="text-sm font-semibold text-white">CSV preview</p><p id="previewMeta" class="text-xs text-gray-400 mt-1"></p></div><span id="previewBadge" class="rounded-full px-2.5 py-1 text-xs font-semibold"></span></div>
+                        <p id="previewError" class="hidden text-sm text-pink-300 mt-3"></p>
+                        <div id="previewSamples" class="mt-3 space-y-2"></div>
+                        <button id="analyzeCsvButton" class="hidden mt-4 w-full rounded-lg bg-gradient-to-r from-cyan-500 to-teal-500 py-3 font-semibold text-white hover:from-cyan-600 hover:to-teal-600 transition">Analyze this dataset</button>
+                    </div>
+                </div></div>
+            </section>
+
+            <section id="statusSection" class="hidden text-center max-w-2xl mx-auto my-8"><div id="loader" class="mb-4"><svg class="animate-spin h-12 w-12 text-pink-400 mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg></div><p id="statusText" class="text-lg text-gray-300 font-medium"></p></section>
+            
+            <section id="resultsSection" class="hidden">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                    <div class="card p-6 text-center slide-in-up" style="animation-delay: 100ms;"><div class="card-content"><h3 class="text-sm font-semibold text-gray-400">Reviews analyzed</h3><p id="totalReviews" class="text-4xl font-bold text-cyan-400">0</p><p class="text-xs text-gray-500 mt-1">Rows with predictions</p></div></div>
+                    <button class="card sentiment-filter-card p-6 slide-in-up" data-sentiment-filter="positive" aria-label="Filter positive reviews" style="animation-delay: 200ms"><div class="card-content"><h3 class="text-sm font-semibold text-gray-400">Positive</h3><p id="positiveReviews" class="text-4xl font-bold text-teal-400">0</p><p id="positiveShare" class="text-xs text-gray-500 mt-1">0% of reviews</p><p class="text-xs text-teal-300 mt-3">View positive reviews →</p></div></button>
+                    <button class="card sentiment-filter-card p-6 slide-in-up" data-sentiment-filter="neutral" aria-label="Filter neutral reviews" style="animation-delay: 300ms"><div class="card-content"><h3 class="text-sm font-semibold text-gray-400">Neutral</h3><p id="neutralReviews" class="text-4xl font-bold text-amber-400">0</p><p id="neutralShare" class="text-xs text-gray-500 mt-1">0% of reviews</p><p class="text-xs text-amber-300 mt-3">View neutral reviews →</p></div></button>
+                    <button class="card sentiment-filter-card p-6 slide-in-up" data-sentiment-filter="negative" aria-label="Filter negative reviews" style="animation-delay: 400ms"><div class="card-content"><h3 class="text-sm font-semibold text-gray-400">Negative</h3><p id="negativeReviews" class="text-4xl font-bold text-pink-400">0</p><p id="negativeShare" class="text-xs text-gray-500 mt-1">0% of reviews</p><p class="text-xs text-pink-300 mt-3">View negative reviews →</p></div></button>
+                </div>
+                <div id="summaryInsight" class="card p-5 mb-8 border-cyan-300/20"><div class="card-content"><div class="flex gap-3 items-start"><span class="text-xl">✦</span><div><div class="flex flex-wrap items-center gap-2"><h3 class="font-semibold text-white">What the results say</h3><span id="dominantBadge" class="rounded-full bg-cyan-400/10 px-2.5 py-1 text-xs font-semibold text-cyan-200">Awaiting analysis</span></div><p id="summaryText" class="text-sm text-gray-300 mt-2">Upload a dataset to see its sentiment breakdown.</p></div></div><div class="mt-5"><div class="flex justify-between text-xs text-gray-400 mb-2"><span>Sentiment mix · select a segment to filter</span><span id="sentimentMixLabel">0 reviews</span></div><div class="flex h-3 overflow-hidden rounded-full bg-slate-700"><button id="positiveBar" class="mix-segment bg-teal-400 transition-all duration-700" title="Filter positive reviews" aria-label="Filter positive reviews" style="width:0%"></button><button id="neutralBar" class="mix-segment bg-amber-300 transition-all duration-700" title="Filter neutral reviews" aria-label="Filter neutral reviews" style="width:0%"></button><button id="negativeBar" class="mix-segment bg-pink-400 transition-all duration-700" title="Filter negative reviews" aria-label="Filter negative reviews" style="width:0%"></button></div><div class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs"><span class="text-teal-300">● Positive</span><span class="text-amber-300">● Neutral</span><span class="text-pink-300">● Negative</span></div></div><div class="mt-4 border-t border-slate-700 pt-3 text-xs leading-relaxed text-gray-500"><strong class="text-gray-400">How to read this:</strong> Sentiment is the model’s interpretation of review wording, not a movie rating or a measure of audience quality. Confidence is the model score for its selected label; it isn’t a guarantee.</div></div></div>
+                
+                <div class="grid grid-cols-1 lg:grid-cols-5 gap-6 mb-8">
+                    <div class="lg:col-span-2 card p-6 slide-in-up" style="animation-delay: 500ms;"><div class="card-content"><h3 class="text-xl font-bold text-center text-white">Sentiment distribution</h3><p class="text-xs text-center text-gray-500 mt-1">Share of reviews in each predicted category</p><div class="w-full h-64 md:h-80 flex items-center justify-center"><canvas id="sentimentPieChart"></canvas></div></div></div>
+                    <div class="lg:col-span-3 card p-6 slide-in-up" style="animation-delay: 600ms;"><div class="card-content"><h3 class="text-xl font-bold text-center text-white">Words that stand out</h3><p class="text-xs text-center text-gray-500 mt-1">Larger words appear more often in the reviews</p><div id="wordCloud" class="w-full h-64 md:h-80"></div></div></div>
+                </div>
+                
+                <div id="reviewExplorer" class="card p-6 slide-in-up scroll-mt-6" style="animation-delay: 700ms;"><div class="card-content">
+                    <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-4"><div><h3 class="text-xl font-bold text-white">Review explorer</h3><p class="text-sm text-gray-400 mt-1">Search reviews, filter by sentiment, or click a word in the cloud.</p></div><div class="flex flex-col sm:flex-row gap-2"><input id="reviewSearch" type="search" placeholder="Search reviews…" class="bg-slate-800/80 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-cyan-400"><select id="sentimentFilter" class="bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-400"><option value="all">All sentiments</option><option value="positive">Positive</option><option value="neutral">Neutral</option><option value="negative">Negative</option></select><button id="clearFiltersButton" class="rounded-lg border border-slate-600 px-3 py-2 text-sm text-gray-200 hover:border-cyan-400">Clear filters</button><button id="downloadButton" title="Export all analyzed reviews, including any currently filtered out" class="rounded-lg border border-slate-600 px-3 py-2 text-sm text-gray-200 hover:border-cyan-400 hover:text-cyan-200">Download all</button></div></div>
+                    <p id="resultCount" class="text-xs text-gray-500 mb-2"></p><div class="overflow-auto max-h-[30rem]"><table class="w-full text-left"><thead class="sticky top-0 bg-slate-800/80 backdrop-blur-sm"><tr><th class="p-4 font-semibold text-gray-300">Review</th><th class="p-4 text-center w-48 font-semibold text-gray-300">Sentiment</th></tr></thead><tbody id="resultsTableBody"></tbody></table></div><div id="pageControls" class="hidden mt-4 flex items-center justify-between border-t border-slate-700 pt-4"><span id="pageLabel" class="text-xs text-gray-500"></span><div class="flex gap-2"><button id="prevPage" class="rounded-lg border border-slate-600 px-3 py-2 text-sm text-gray-300 hover:border-cyan-400">← Previous</button><button id="nextPage" class="rounded-lg border border-slate-600 px-3 py-2 text-sm text-gray-300 hover:border-cyan-400">Next →</button></div></div>
+                </div></div>
+
+                <div class="text-center mt-10"><button id="resetButton" class="bg-slate-700 hover:bg-slate-600 text-white font-bold py-3 px-8 rounded-lg cursor-pointer transition-all duration-300">Analyze Another File</button></div>
+            </section>
+        </main>
+    </div>
+
+    <script>
+        // --- Interactive Spotlight Effect on Cards ---
+        document.querySelectorAll('.card').forEach(card => {
+            card.addEventListener('mousemove', e => {
+                const rect = card.getBoundingClientRect();
+                card.style.setProperty('--x', e.clientX - rect.left + 'px');
+                card.style.setProperty('--y', e.clientY - rect.top + 'px');
+            });
+        });
+        
+        // --- Main App Logic ---
+        const fileInput = document.getElementById('csvFileInput'), uploadSection = document.getElementById('uploadSection'),
+              statusSection = document.getElementById('statusSection'), statusText = document.getElementById('statusText'),
+              resultsSection = document.getElementById('resultsSection'), totalReviewsEl = document.getElementById('totalReviews'),
+              positiveReviewsEl = document.getElementById('positiveReviews'), neutralReviewsEl = document.getElementById('neutralReviews'),
+              negativeReviewsEl = document.getElementById('negativeReviews'), resultsTableBody = document.getElementById('resultsTableBody'),
+              resetButton = document.getElementById('resetButton'), wordCloudContainer = document.getElementById('wordCloud'),
+              pieChartCanvas = document.getElementById('sentimentPieChart'), commentInput = document.getElementById('commentInput'),
+              predictButton = document.getElementById('predictButton'), predictButtonText = document.getElementById('predictButtonText'),
+              predictButtonLoader = document.getElementById('predictButtonLoader'), predictionResult = document.getElementById('predictionResult');
+        const API_BASE_URL = '';
+        const PAGE_SIZE = 20;
+        let sentimentPieChart, batchResults = [], selectedCSVFile = null, currentPage = 1;
+
+        commentInput.addEventListener('input', () => document.getElementById('charCount').textContent = commentInput.value.length.toLocaleString());
+        document.querySelectorAll('[data-sample]').forEach(button => button.addEventListener('click', () => {
+            commentInput.value = button.dataset.sample;
+            commentInput.dispatchEvent(new Event('input'));
+            commentInput.focus();
+        }));
+        const dropzone = document.getElementById('dropzone');
+        ['dragenter', 'dragover'].forEach(type => dropzone.addEventListener(type, event => { event.preventDefault(); dropzone.classList.add('dragging'); }));
+        ['dragleave', 'drop'].forEach(type => dropzone.addEventListener(type, event => { event.preventDefault(); dropzone.classList.remove('dragging'); }));
+        dropzone.addEventListener('drop', event => { const file = event.dataTransfer.files[0]; if (file) { fileInput.files = event.dataTransfer.files; fileInput.dispatchEvent(new Event('change')); } });
+        document.getElementById('reviewSearch').addEventListener('input', () => { currentPage = 1; renderReviewRows(); });
+        document.getElementById('sentimentFilter').addEventListener('change', () => { currentPage = 1; renderReviewRows(); });
+        document.getElementById('downloadButton').addEventListener('click', downloadResults);
+        document.getElementById('clearFiltersButton').addEventListener('click', () => { document.getElementById('reviewSearch').value = ''; document.getElementById('sentimentFilter').value = 'all'; currentPage = 1; renderReviewRows(); });
+        document.getElementById('prevPage').addEventListener('click', () => { if (currentPage > 1) { currentPage--; renderReviewRows(); } });
+        document.getElementById('nextPage').addEventListener('click', () => { currentPage++; renderReviewRows(); });
+        document.querySelectorAll('[data-sentiment-filter]').forEach(card => {
+            card.addEventListener('click', () => setSentimentFilter(card.dataset.sentimentFilter));
+            card.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSentimentFilter(card.dataset.sentimentFilter); } });
+        });
+        [['positiveBar', 'positive'], ['neutralBar', 'neutral'], ['negativeBar', 'negative']].forEach(([id, sentiment]) => document.getElementById(id).addEventListener('click', () => setSentimentFilter(sentiment)));
+
+        function setSentimentFilter(sentiment) {
+            document.getElementById('sentimentFilter').value = sentiment;
+            document.getElementById('reviewSearch').value = '';
+            currentPage = 1;
+            renderReviewRows();
+            document.getElementById('reviewExplorer').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        fileInput.addEventListener('change', (event) => {
+            const file = event.target.files[0]; if (!file) return;
+            selectedCSVFile = null;
+            const preview = document.getElementById('csvPreview'), errorEl = document.getElementById('previewError'), samplesEl = document.getElementById('previewSamples'), analyzeButton = document.getElementById('analyzeCsvButton');
+            preview.classList.remove('hidden'); errorEl.classList.add('hidden'); samplesEl.innerHTML = ''; analyzeButton.classList.add('hidden');
+            if (!file.name.toLowerCase().endsWith('.csv')) { document.getElementById('previewStatus').textContent = 'Unsupported file'; document.getElementById('previewBadge').className = 'rounded-full px-2.5 py-1 text-xs font-semibold bg-pink-500/10 text-pink-300'; document.getElementById('previewBadge').textContent = 'Check file'; errorEl.textContent = 'Choose a .csv file to continue.'; errorEl.classList.remove('hidden'); return; }
+            document.getElementById('fileName').textContent = `${file.name} · ${(file.size / 1024).toFixed(1)} KB`;
+            document.getElementById('previewStatus').textContent = 'Reading your CSV…'; document.getElementById('previewMeta').textContent = 'Checking columns and previewing review rows in your browser.';
+            Papa.parse(file, { header: true, skipEmptyLines: true, complete: ({ data, meta, errors }) => {
+                const headers = meta.fields || [], reviewColumn = headers.includes('review'), reviews = reviewColumn ? data.map(row => String(row.review || '').trim()).filter(Boolean) : [];
+                document.getElementById('previewStatus').textContent = reviewColumn ? 'CSV is ready to analyze' : 'Required column not found';
+                const badge = document.getElementById('previewBadge'); badge.className = `rounded-full px-2.5 py-1 text-xs font-semibold ${reviewColumn && reviews.length ? 'bg-teal-500/10 text-teal-300' : 'bg-amber-500/10 text-amber-300'}`; badge.textContent = reviewColumn && reviews.length ? 'Ready' : 'Needs attention';
+                document.getElementById('previewMeta').textContent = `${data.length.toLocaleString()} data rows · ${reviews.length.toLocaleString()} non-empty reviews · columns: ${headers.join(', ') || 'none detected'}`;
+                if (errors?.length) { errorEl.textContent = `CSV parsing reported ${errors.length} formatting issue${errors.length === 1 ? '' : 's'}. Please review the file before analysis.`; errorEl.classList.remove('hidden'); }
+                if (!reviewColumn) { errorEl.textContent = 'Add a column named exactly “review”, then choose the file again.'; errorEl.classList.remove('hidden'); }
+                else if (!reviews.length) { errorEl.textContent = 'No non-empty review text was found in this file.'; errorEl.classList.remove('hidden'); }
+                reviews.slice(0, 3).forEach((review, index) => { const sample = document.createElement('p'); sample.className = 'rounded-lg bg-slate-800/70 px-3 py-2 text-xs leading-relaxed text-gray-300'; sample.textContent = `${index + 1}. ${review.length > 180 ? `${review.slice(0, 180)}…` : review}`; samplesEl.appendChild(sample); });
+                if (reviewColumn && reviews.length) { selectedCSVFile = file; analyzeButton.classList.remove('hidden'); }
+            }, error: error => { document.getElementById('previewStatus').textContent = 'Could not read CSV'; errorEl.textContent = error.message || 'Please try a different CSV file.'; errorEl.classList.remove('hidden'); } });
+        });
+
+        document.getElementById('analyzeCsvButton').addEventListener('click', async () => {
+            if (!selectedCSVFile) return;
+            document.getElementById('manualInputSection').style.display = 'none'; uploadSection.style.display = 'none';
+            statusSection.classList.remove('hidden'); document.getElementById('loader').classList.remove('hidden'); statusText.textContent = `Analyzing ${selectedCSVFile.name}… Larger datasets may take a little longer.`;
+            const formData = new FormData(); formData.append('file', selectedCSVFile);
+            try {
+                const response = await fetch(`${API_BASE_URL}/analyze_csv`, { method: 'POST', body: formData });
+                const results = await response.json();
+                if (!response.ok) throw new Error(results.error || 'Failed to analyze CSV.');
+                statusSection.classList.add('hidden'); displayResults(results);
+            } catch (error) { console.error('CSV Analysis Error:', error); document.getElementById('loader').classList.add('hidden'); statusText.textContent = `Could not analyze file: ${error.message}`; const retry = document.createElement('button'); retry.textContent = 'Try another file'; retry.className = 'mt-4 rounded-lg bg-slate-700 px-4 py-2 text-sm text-white'; retry.onclick = resetApp; statusSection.appendChild(retry); }
+        });
+        
+        async function handlePrediction() {
+            const text = commentInput.value.trim();
+            if (!text) { predictionResult.innerHTML = `<p class="text-yellow-400">Please enter a comment to analyze.</p>`; predictionResult.style.borderColor = 'rgba(250, 204, 21, 0.5)'; return; }
+            predictButton.disabled = true; predictButtonText.style.opacity = 0; predictButtonLoader.classList.remove('hidden'); predictButtonLoader.classList.add('flex');
+            predictionResult.style.borderColor = 'rgba(99, 102, 241, 0.5)'; predictionResult.innerHTML = `<div class="flex items-center justify-center h-full"><p class="text-gray-400">Analyzing...</p></div>`;
+            try {
+                const response = await fetch(`${API_BASE_URL}/analyze_text`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+                const result = await response.json(); if (!response.ok) { throw new Error(result.error || 'Failed to get prediction.'); }
+                const sentiment = result.label.toLowerCase(), score = (result.score * 100).toFixed(1);
+                const colors = { positive: ['teal', 'rgba(52, 211, 153, .5)'], neutral: ['amber', 'rgba(251, 191, 36, .5)'], negative: ['pink', 'rgba(244, 114, 182, .5)'] };
+                const [tone, border] = colors[sentiment] || colors.neutral;
+                predictionResult.style.borderColor = border;
+                predictionResult.innerHTML = `<div class="w-full"><div class="flex items-center justify-between gap-3"><div><p class="text-xs uppercase tracking-wider text-gray-500">Predicted sentiment</p><h4 class="font-bold text-xl text-${tone}-300 capitalize mt-1">${sentiment}</h4></div><span class="rounded-full bg-${tone}-400/10 px-3 py-1 text-sm font-semibold text-${tone}-200">${score}% confidence</span></div><div class="mt-4 h-2 overflow-hidden rounded-full bg-slate-700"><div class="h-full rounded-full bg-${tone}-400 transition-all duration-700" style="width:${score}%"></div></div><p class="text-xs text-gray-500 mt-2">Confidence is the model’s score for this prediction.</p></div>`;
+            } catch (error) { console.error('Prediction error:', error); predictionResult.style.borderColor = 'rgba(239, 68, 68, 0.5)'; predictionResult.innerHTML = `<p class="text-red-400">An error occurred: ${error.message}</p>`; }
+            finally { predictButton.disabled = false; predictButtonText.style.opacity = 1; predictButtonLoader.classList.add('hidden'); }
+        }
+        predictButton.addEventListener('click', handlePrediction);
+
+        function displayResults(results) {
+            resultsSection.classList.remove('hidden'); resultsSection.classList.add('fade-in'); resultsTableBody.innerHTML = ''; batchResults = results; currentPage = 1;
+            let pos = 0, neg = 0, neu = 0;
+            results.forEach(item => {
+                const { label } = item.sentiment; const sentiment = label.toLowerCase();
+                switch (sentiment) {
+                    case 'positive': pos++; break;
+                    case 'neutral': neu++; break;
+                    case 'negative': neg++; break;
+                }
+                item._sentiment = sentiment;
+            });
+            totalReviewsEl.textContent = results.length; positiveReviewsEl.textContent = pos; neutralReviewsEl.textContent = neu; negativeReviewsEl.textContent = neg;
+            const total = results.length || 1;
+            document.getElementById('positiveShare').textContent = `${Math.round(pos / total * 100)}% of reviews`;
+            document.getElementById('neutralShare').textContent = `${Math.round(neu / total * 100)}% of reviews`;
+            document.getElementById('negativeShare').textContent = `${Math.round(neg / total * 100)}% of reviews`;
+            document.getElementById('positiveBar').style.width = `${pos / total * 100}%`;
+            document.getElementById('neutralBar').style.width = `${neu / total * 100}%`;
+            document.getElementById('negativeBar').style.width = `${neg / total * 100}%`;
+            document.getElementById('positiveBar').title = `${pos} positive reviews · ${Math.round(pos / total * 100)}%`;
+            document.getElementById('neutralBar').title = `${neu} neutral reviews · ${Math.round(neu / total * 100)}%`;
+            document.getElementById('negativeBar').title = `${neg} negative reviews · ${Math.round(neg / total * 100)}%`;
+            document.getElementById('sentimentMixLabel').textContent = `${results.length.toLocaleString()} reviews`;
+            const leading = Math.max(pos, neu, neg), dominant = leading === pos ? 'positive' : leading === neg ? 'negative' : 'neutral';
+            const averageConfidence = results.length ? results.reduce((sum, item) => sum + Number(item.sentiment.score || 0), 0) / results.length : 0;
+            const dominantBadge = document.getElementById('dominantBadge');
+            dominantBadge.textContent = results.length ? `${dominant[0].toUpperCase()}${dominant.slice(1)} is most common` : 'No reviews found';
+            dominantBadge.className = `rounded-full px-2.5 py-1 text-xs font-semibold ${dominant === 'positive' ? 'bg-teal-400/10 text-teal-200' : dominant === 'negative' ? 'bg-pink-400/10 text-pink-200' : 'bg-amber-400/10 text-amber-200'}`;
+            document.getElementById('summaryText').textContent = results.length
+                ? `${pos.toLocaleString()} positive (${Math.round(pos / total * 100)}%), ${neu.toLocaleString()} neutral (${Math.round(neu / total * 100)}%), and ${neg.toLocaleString()} negative (${Math.round(neg / total * 100)}%). Average model confidence: ${(averageConfidence * 100).toFixed(1)}%.`
+                : 'No reviews were found in this file. Check that the review column contains text.';
+            renderReviewRows();
+            createPieChart(pos, neu, neg); createWordCloud(results);
+        }
+
+        function renderReviewRows() {
+            const query = document.getElementById('reviewSearch').value.trim().toLowerCase(), filter = document.getElementById('sentimentFilter').value;
+            const filtered = batchResults.filter(item => item._sentiment && (filter === 'all' || item._sentiment === filter) && String(item.review).toLowerCase().includes(query));
+            const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+            currentPage = Math.min(currentPage, pageCount);
+            const startIndex = (currentPage - 1) * PAGE_SIZE;
+            const visible = filtered.slice(startIndex, startIndex + PAGE_SIZE);
+            resultsTableBody.innerHTML = '';
+            visible.forEach(item => {
+                const { label, score } = item.sentiment, sentiment = item._sentiment;
+                const badge = sentiment === 'positive' ? 'bg-teal-500/20 text-teal-300' : sentiment === 'negative' ? 'bg-pink-500/20 text-pink-300' : 'bg-amber-500/20 text-amber-300';
+                const row = document.createElement('tr'); row.className = 'table-row border-b border-slate-700/50 hover:bg-slate-800/40';
+                const reviewCell = document.createElement('td'); reviewCell.className = 'p-4 whitespace-pre-wrap break-words'; reviewCell.textContent = String(item.review);
+                const sentimentCell = document.createElement('td'); sentimentCell.className = 'p-4 text-center';
+                sentimentCell.innerHTML = `<span class="${badge} font-semibold py-1 px-3 rounded-full text-sm">${label.toUpperCase()} <span class="text-xs opacity-75">${(score * 100).toFixed(0)}%</span></span>`;
+                row.append(reviewCell, sentimentCell); resultsTableBody.appendChild(row);
+            });
+            if (!visible.length) {
+                const row = document.createElement('tr'), cell = document.createElement('td');
+                cell.colSpan = 2; cell.className = 'p-8 text-center text-sm text-gray-500';
+                cell.textContent = filtered.length ? 'No reviews on this page.' : 'No reviews match these filters. Try clearing the search or selecting all sentiments.';
+                row.appendChild(cell); resultsTableBody.appendChild(row);
+            }
+            const rangeStart = filtered.length ? startIndex + 1 : 0, rangeEnd = Math.min(startIndex + visible.length, filtered.length);
+            document.getElementById('resultCount').textContent = `Showing ${rangeStart.toLocaleString()}–${rangeEnd.toLocaleString()} of ${filtered.length.toLocaleString()} matching reviews (${batchResults.length.toLocaleString()} total)`;
+            const pageControls = document.getElementById('pageControls');
+            pageControls.classList.toggle('hidden', filtered.length <= PAGE_SIZE);
+            document.getElementById('pageLabel').textContent = `Page ${currentPage} of ${pageCount}`;
+            document.getElementById('prevPage').disabled = currentPage <= 1;
+            document.getElementById('nextPage').disabled = currentPage >= pageCount;
+        }
+
+        function downloadResults() {
+            const rows = [['review', 'sentiment', 'confidence'], ...batchResults.map(item => [item.review, item.sentiment.label, item.sentiment.score])];
+            const csv = rows.map(row => row.map(value => `"${String(value ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
+            const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'})); link.download = 'cinemasentix-results.csv'; link.click(); URL.revokeObjectURL(link.href);
+        }
+
+        const stopWords = new Set(["i","me","my","myself","we","our","ours","ourselves","you","your","yours","yourself","yourselves","he","him","his","himself","she","her","hers","herself","it","its","itself","they","them","their","theirs","themselves","what","which","who","whom","this","that","these","those","am","is","are","was","were","be","been","being","have","has","had","having","do","does","did","doing","a","an","the","and","but","if","or","because","as","until","while","of","at","by","for","with","about","against","between","into","through","during","before","after","above","below","to","from","up","down","in","out","on","off","over","under","again","further","then","once","here","there","when","where","why","how","all","any","both","each","few","more","most","other","some","such","no","nor","not","only","own","same","so","than","too","very","s","t","can","will","just","don","should","now","movie","film","one","like"]);
+        function createWordCloud(data) { /* [Code for word cloud remains the same] */ }
+        function createPieChart(positive, neutral, negative) {
+            if (sentimentPieChart) { sentimentPieChart.destroy(); }
+            const data = { labels: ['Positive', 'Neutral', 'Negative'], datasets: [{ label: 'Sentiment', data: [positive, neutral, negative], backgroundColor: ['#6d9f88', '#c7a45e', '#ba8081'], borderColor: ['#ffffff'], borderWidth: 4, hoverOffset: 6 }] };
+            sentimentPieChart = new Chart(pieChartCanvas, { type: 'doughnut', data: data, options: { responsive: true, maintainAspectRatio: false, cutout: '66%', plugins: { legend: { position: 'bottom', labels: { color: '#58665f', font: { family: 'Inter', size: 13, weight: '500' }, padding: 18 } } } } });
+        }
+        function resetApp() { document.getElementById('manualInputSection').style.display = 'block'; uploadSection.style.display = 'block'; statusSection.classList.add('hidden'); statusSection.querySelector('button')?.remove(); document.getElementById('loader').classList.remove('hidden'); resultsSection.classList.add('hidden'); fileInput.value = ''; selectedCSVFile = null; document.getElementById('csvPreview').classList.add('hidden'); document.getElementById('fileName').textContent = 'or drag and drop it here · .csv files'; commentInput.value = ''; document.getElementById('charCount').textContent = '0'; predictionResult.innerHTML = `<p class="text-gray-500">Your result will appear here with a confidence score.</p>`; predictionResult.style.borderColor = 'transparent'; if (sentimentPieChart) sentimentPieChart.destroy(); wordCloudContainer.innerHTML = ''; resultsTableBody.innerHTML = ''; batchResults = []; document.getElementById('reviewSearch').value = ''; document.getElementById('sentimentFilter').value = 'all'; }
+        resetButton.addEventListener('click', resetApp);
+        // Word cloud function kept compact as it's unchanged
+        function createWordCloud(data){wordCloudContainer.innerHTML="";const text=data.map(d=>d.review).join(" ");const words=text.toLowerCase().match(/\w+/g)||[];const counts={};words.forEach(word=>{if(word.length>2&&!stopWords.has(word)&&isNaN(word)){counts[word]=(counts[word]||0)+1}});const sorted=Object.entries(counts).map(([text,value])=>({text,value})).sort((a,b)=>b.value-a.value).slice(0,100);if(!sorted.length){wordCloudContainer.innerHTML='<p class="flex h-full items-center justify-center text-sm text-gray-500">Not enough recurring words to display a word cloud.</p>';return}const{width,height}=wordCloudContainer.getBoundingClientRect();const colors=["#47796b","#547b70","#71877d","#8b7651","#7b6262"];const layout=d3.layout.cloud().size([width,height]).words(sorted).padding(5).rotate(()=>0).font("Inter").fontSize(d=>10+Math.sqrt(d.value)*5).on("end",draw);layout.start();function draw(words){d3.select(wordCloudContainer).append("svg").attr("width",layout.size()[0]).attr("height",layout.size()[1]).append("g").attr("transform","translate("+layout.size()[0]/2+","+layout.size()[1]/2+")").selectAll("text").data(words).enter().append("text").attr("class","word-cloud-term").attr("title",d=>`Search reviews mentioning “${d.text}”`).style("font-size",d=>d.size+"px").style("font-family","Inter, sans-serif").style("font-weight",600).style("fill",(d,i)=>colors[i%colors.length]).attr("text-anchor","middle").attr("transform",d=>"translate("+[d.x,d.y]+")rotate("+d.rotate+")").text(d=>d.text).on("click",(event,d)=>{document.getElementById("reviewSearch").value=d.text;document.getElementById("sentimentFilter").value="all";currentPage=1;renderReviewRows();document.getElementById("reviewExplorer").scrollIntoView({behavior:"smooth",block:"start"})})}}
+    </script>
+</body>
+</html>
